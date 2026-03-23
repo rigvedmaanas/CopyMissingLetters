@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: -apple-system, "SF Pro Display", sans-serif;
+            background: linear-gradient(135deg, rgba(108, 108, 108, 0.2) 0%, rgba(75, 75, 75, 0.2) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            overflow: hidden;
+        }
+
+        #mode-indicator {
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.5);
+            margin-bottom: 8px;
+            font-weight: 500;
+        }
+
+        .container {
+            display: flex;
+            gap: 8px;
+
+            padding: 8px 16px;
+
+            max-width: 90%;
+            overflow-x: auto;
+        }
+
+        .key {
+            color: #fff;
+            padding: 12px 18px;
+            border-radius: 8px;
+            font-size: 18px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .key span {
+            color: rgba(255, 255, 255, 0.4);
+            margin-right: 6px;
+            font-size: 16px;
+        }
+
+        /* Editor UI */
+        #editor {
+            display: none;
+            align-items: center;
+        }
+
+        .edit-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255, 255, 255, 0.05);
+            padding: 4px 8px;
+            border-radius: 6px;
+        }
+
+        .trigger-label {
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 11px;
+            font-weight: bold;
+            width: 12px;
+        }
+
+        input {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(142, 45, 226, 0.3);
+            color: white;
+            border-radius: 4px;
+            padding: 3px;
+            width: 22px;
+            text-align: center;
+            outline: none;
+        }
+
+        .del-btn {
+            color: #ff4d4d;
+            cursor: pointer;
+            font-size: 16px;
+            margin-left: 2px;
+            line-height: 1;
+        }
+
+        .add-btn {
+            background: rgba(142, 45, 226, 0.6);
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 22px;
+            height: 22px;
+            cursor: pointer;
+            margin-left: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+        }
+
+        #main-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            /* Elastic pop */
+            transform: scale(0.8);
+            /* Default small state */
+        }
+
+        /* The class we trigger via JavaScript */
+        .pop-in {
+            transform: scale(1) !important;
+        }
+
+        .pop-out {
+            transform: scale(0.8) !important;
+        }
+    </style>
+
+</head>
+
+<body>
+    <div id="mode-indicator">LOADING...</div>
+
+    <div id="display" class="container"></div>
+
+    <div id="editor" class="container">
+        <div id="fields-list" style="display:flex; gap:8px;"></div>
+        <button class="add-btn" onclick="addNewField()">+</button>
+    </div>
+
+    <script>
+        const { ipcRenderer, clipboard } = require('electron');
+        let config = { mappings: {}, pasteMode: true };
+        let tempMappings = {}; // Temporary state for editing
+        let isEditing = false;
+
+        // Load Initial Config
+        const wrapper = document.getElementById('main-wrapper');
+
+        ipcRenderer.on('animate-in', () => {
+            wrapper.classList.remove('pop-out');
+            wrapper.classList.add('pop-in');
+        });
+
+        ipcRenderer.on('animate-out', () => {
+            wrapper.classList.remove('pop-in');
+            wrapper.classList.add('pop-out');
+        });
+        ipcRenderer.send('request-config');
+        ipcRenderer.on('init-config', (event, incoming) => {
+            config = incoming;
+            renderView();
+        });
+
+        function renderView() {
+            const display = document.getElementById('display');
+            display.innerHTML = Object.entries(config.mappings)
+                .map(([k, v]) => `<div class="key"><span>${k}</span>${v}</div>`).join('');
+
+            const modeText = config.pasteMode ? 'AUTO-PASTE' : 'COPY-ONLY';
+            document.getElementById('mode-indicator').textContent = `MODE: ${modeText}  |  ( , ) Edit  |  ( M ) Toggle Mode`;
+        }
+
+        // --- EDITOR LOGIC ---
+
+        function toggleEdit(show) {
+            isEditing = show;
+            if (show) {
+                tempMappings = { ...config.mappings }; // Clone current mappings
+                buildEditorUI();
+                document.getElementById('display').style.display = 'none';
+                document.getElementById('editor').style.display = 'flex';
+                document.getElementById('mode-indicator').textContent = "EDITING MODE | Enter: Save | Esc: Cancel";
+            } else {
+                document.getElementById('display').style.display = 'flex';
+                document.getElementById('editor').style.display = 'none';
+                renderView();
+            }
+        }
+        // Add this inside your script tag in toolbar.html
+        window.addEventListener('blur', () => {
+            // If we were editing, cancel the edit mode so it's clean for next time
+            if (isEditing) {
+                toggleEdit(false);
+            }
+        });
+        function buildEditorUI() {
+            const list = document.getElementById('fields-list');
+            list.innerHTML = Object.entries(tempMappings)
+                .map(([k, v]) => `
+                    <div class="edit-row">
+                        <span class="trigger-label">${k}</span>
+                        <input class="val-in" data-key="${k}" value="${v}" oninput="updateTemp('${k}', this.value)">
+                        <span class="del-btn" onclick="removeTemp('${k}')">×</span>
+                    </div>
+                `).join('');
+        }
+
+        function updateTemp(key, val) { tempMappings[key] = val; }
+
+        function removeTemp(key) {
+            delete tempMappings[key];
+            buildEditorUI();
+        }
+
+        function addNewField() {
+            const nextKey = (Object.keys(tempMappings).length + 1).toString();
+            tempMappings[nextKey] = "";
+            buildEditorUI();
+        }
+
+        function saveAndExit() {
+            config.mappings = { ...tempMappings };
+            ipcRenderer.send('save-config', config);
+            toggleEdit(false);
+        }
+
+        // --- KEYBOARD HANDLING ---
+
+        window.addEventListener('keydown', (e) => {
+            if (isEditing) {
+                if (e.key === 'Enter') saveAndExit();
+                if (e.key === 'Escape') toggleEdit(false);
+                return;
+            }
+
+            // Global Commands
+            if (e.key === ',') return toggleEdit(true);
+
+            if (e.key.toLowerCase() === 'm') {
+                config.pasteMode = !config.pasteMode;
+                ipcRenderer.send('save-config', config);
+                renderView();
+                return;
+            }
+
+            // Trigger Logic
+            const target = config.mappings[e.key];
+            if (target) {
+                clipboard.writeText(target);
+                setTimeout(() => ipcRenderer.send('return-focus', config.pasteMode), 50);
+            }
+
+            if (e.key === 'Escape') ipcRenderer.send('return-focus', false);
+        });
+    </script>
+</body>
+
+</html>
